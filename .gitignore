@@ -1,0 +1,5 @@
+# Nur Code ins Repo - nie Zeichnungen, Suchdaten oder Baustellendaten
+*.pdf
+*.bin
+*.olreg
+*.neu

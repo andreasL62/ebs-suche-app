@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1f3a5f">
+<meta name="theme-color" content="#1f5f3a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="EBS Suche">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<title>EBS Zeichnungssuche</title>
+<title>EBS Suche</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -16,13 +16,12 @@
 </head>
 <body>
 <header class="bar">
+  <nav class="etabs" aria-label="EBS-Suche"><button type="button" class="on" id="eSearch">Suche</button><button type="button" id="tocBtn" title="Inhalt wie im Zeichnungsverzeichnis (Lesezeichen)">Inhalt</button><button type="button" id="dataBtn" title="Daten auf diesem Gerät">Daten</button><button type="button" id="filterBtn" title="Filter: Bauarten und Gültigkeitsvermerke">Filter</button><button type="button" id="sortBtn" title="Beste ↓: meiste Treffer zuerst · Seite ↓: Reihenfolge der PDF">Beste ↓</button><button type="button" id="fuzzyBtn" title="Ähnlich: findet auch Wörter mit Lesefehlern der Texterkennung · Exakt: nur genau geschriebene Wörter">Ähnlich</button></nav>
   <div class="searchrow">
     <div class="qwrap">
       <input id="q" type="search" placeholder="Suchen, z. B.  trafo 110kv feld" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Suchbegriffe">
       <button id="qClear" type="button" hidden title="Suchfeld leeren" aria-label="Suchfeld leeren">✕</button>
     </div>
-    <button id="tocBtn" class="iconbtn" title="Inhalt nach Hauptgruppen und Ebs-Nummern">Inhalt</button>
-    <button id="dataBtn" class="iconbtn" title="Daten auf diesem Gerät" aria-label="Daten auf diesem Gerät">Daten</button>
   </div>
   <div class="searchrow numrow">
     <div class="qwrap">
@@ -32,6 +31,7 @@
   </div>
   <details id="filters">
     <summary id="filterSum">Filter</summary>
+    <div class="tocbar"><button id="filterBack" type="button" class="iconbtn" aria-label="Zurück">←</button><span>Filter</span></div>
     <div class="fbody">
       <div class="fhead">Verwendbar für <small>(antippen = ein-/ausblenden)</small></div>
       <div id="fUse" class="chips"></div>
@@ -42,8 +42,8 @@
   </details>
   <div class="meta">
     <span id="status">Starte …</span>
-    <label class="sortlbl" title="Findet auch Wörter mit Lesefehlern der Texterkennung (1–2 Zeichen Abweichung)"><input type="checkbox" id="fuzzy" checked> Unscharf</label>
-    <label class="sortlbl">Sortierung
+    <label class="sortlbl" hidden><input type="checkbox" id="fuzzy" checked> Unscharf</label>
+    <label class="sortlbl" hidden>Sortierung
       <select id="sort"><option value="rel">Relevanz</option><option value="page">Seitenfolge</option></select>
     </label>
   </div>
@@ -62,20 +62,27 @@
 </section>
 
 <section id="setup" hidden>
+  <div class="tocbar" id="setupBar"><button id="setupBack" type="button" class="iconbtn" aria-label="Zurück">←</button><span>Daten</span></div>
   <div class="setupbox">
     <h1>Daten auf diesem Gerät</h1>
-    <p id="setupIntro">Damit die Suche ohne Verbindung funktioniert, werden die Zeichnungen (PDF, ca. 650 MB) und die Suchdaten (ca. 90 MB) einmalig auf diesem Gerät gespeichert.</p>
+    <p id="setupIntro">Damit die Suche ohne Verbindung funktioniert, werden die Zeichnungen (PDF „Ebs Zeichnungswerk – 04-2026“, ca. 650 MB) und die Suchdaten (ca. 90 MB) einmalig auf diesem Gerät gespeichert.</p>
     <div id="iosHint" class="note" hidden>
       <b>iPhone/iPad:</b> Bitte zuerst über <b>Teilen → „Zum Home-Bildschirm“</b> als App hinzufügen und die App <b>vom Home-Bildschirm aus</b> öffnen. Erst dort die Daten laden – sonst landen sie im Safari-Speicher und fehlen in der App.
     </div>
     <div id="stateBox" class="state"></div>
     <div class="card">
       <h2>Dateien vom Gerät laden</h2>
+      <div class="linkrow">
+        <input id="shareLink" type="url" inputmode="url" placeholder="Freigabe-Link zum Ordner einfügen" autocomplete="off" spellcheck="false" aria-label="Freigabe-Link zum OneDrive-Ordner">
+        <a id="shareOpen" class="secbtn" target="_blank" rel="noopener" hidden>Ordner öffnen</a>
+      </div>
+      <p class="muted small">Der Link wird nur auf diesem Gerät gespeichert. Im Ordner liegen die PDF und <code>ebs-daten.bin</code>. Die App arbeitet danach komplett ohne Verbindung.</p>
       <ol class="muted steps">
-        <li>Den Freigabe-Link zum Ordner <b>EBS-Suche</b> in Safari/Chrome öffnen und <code>ebs_03_2026.pdf</code> und <code>ebs-daten.bin</code> <b>herunterladen</b> (nicht über die Firmen-OneDrive-App – deren App-Schutz verschlüsselt die Dateien).</li>
-        <li>„Dateien wählen“ antippen → iPhone: „Durchsuchen“ → „Auf meinem iPhone“ → <b>Downloads</b> → beide Dateien markieren → Öffnen.
-          Gibt es nur neue Suchdaten, genügt <code>ebs-daten.bin</code> allein – die PDF bleibt. Statt <code>ebs_03_2026.pdf</code> geht auch die offizielle, passwortgeschützte <code>EbsPDF_03_2026.pdf</code> – das Passwort wird dann einmal abgefragt.</li>
-        <li>Warten, bis beide kopiert sind (ca. 740 MB, Bildschirm anlassen). Danach können die Downloads gelöscht werden.</li>
+        <li>Den Ordner <b>EBS-Suche-2026-10</b> über „Ordner öffnen“ (Freigabe-Link) in Safari/Chrome öffnen und <code>Ebs Zeichnungswerk - 04-2026.pdf</code> und <code>ebs-daten.bin</code> <b>herunterladen</b> (nicht über die Firmen-OneDrive-App – deren App-Schutz verschlüsselt die Dateien).</li>
+        <li>„Dateien wählen“ antippen → iPhone: „Durchsuchen“ → „Auf meinem iPhone“ → <b>Downloads</b> → beide Dateien markieren → Öffnen. Zuerst wird die PDF kopiert (Fortschrittsbalken), danach die Suchdaten.
+          Die PDF kann auch allein zuerst gewählt werden, <code>ebs-daten.bin</code> dann im zweiten Schritt.
+          Gibt es nur neue Suchdaten, genügt <code>ebs-daten.bin</code> allein – die PDF bleibt.</li>
+        <li>Warten, bis alles kopiert ist (ca. 750 MB, Bildschirm anlassen). Danach können die Downloads gelöscht werden.</li>
       </ol>
       <label class="filebtn primaryfile">Dateien wählen …<input id="pick" type="file" multiple></label>
     </div>
@@ -106,6 +113,7 @@
 <section id="viewer" hidden>
   <div class="vbar">
     <button id="vClose" title="Zurück zur Liste (Esc)" aria-label="Zurück">←</button>
+    <span id="vFav" class="fav vfav" role="button" tabindex="0" hidden></span>
     <span id="vTitle"></span>
     <button id="vBack" class="backbtn" hidden title="Zurück zum vorherigen Blatt (Rücktaste)"></button>
     <div class="vtools">

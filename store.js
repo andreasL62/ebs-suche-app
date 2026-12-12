@@ -24,7 +24,7 @@ const Store = (() => {
 
   async function dir() {
     const root = await navigator.storage.getDirectory();
-    return root.getDirectoryHandle('ebs', { create: true });
+    return root.getDirectoryHandle('ebs3', { create: true });
   }
   async function file(name) {
     try { return await (await (await dir()).getFileHandle(name)).getFile(); } catch { return null; }
@@ -92,7 +92,7 @@ const Store = (() => {
   }
 
   async function remove() {
-    for (const n of [META, DATA, PDF]) await call({ cmd: 'remove', name: n });
+    for (const n of [META, DATA, PDF, DATA + '.neu']) await call({ cmd: 'remove', name: n });
   }
   const removeFile = (name) => call({ cmd: 'remove', name });
 

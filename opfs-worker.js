@@ -4,7 +4,7 @@ let handle = null;
 
 async function dir() {
   const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle('ebs', { create: true });
+  return root.getDirectoryHandle('ebs3', { create: true });
 }
 
 onmessage = async (e) => {

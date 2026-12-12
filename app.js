@@ -1,5 +1,5 @@
 'use strict';
-/* EBS Zeichnungssuche – Suche, Trefferliste, Zeichnungsansicht */
+/* EBS Suche (eigenständig, ohne Regulierung) – Ebs-Zeichnungswerk (03/2026 + Änderungen V04.26) mit Lesezeichen: Suche, Trefferliste, Zeichnungsansicht */
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 
@@ -50,13 +50,23 @@ async function loadData(bundle) {
   thumbCache.clear();
   const idx = b.head;
   S.numPages = idx.numPages;
+  S.toc = idx.toc || [];
+  S.ngTitles = idx.ng || {};
   S.pages = idx.pages.map((p, i) => {
-    const s = norm(p.t || '').replace(/\s+/g, ' ').trim();
+    const k = p.k ?? -1, node = k >= 0 ? S.toc[k] : null;
+    const extra = [p.ti, ...(p.x || []), node && node[1], p.z].filter(Boolean).join(' ');
+    const s = norm((p.t || '') + ' ' + extra).replace(/\s+/g, ' ').trim();
     return {
       n: i + 1, label: p.l || String(i + 1), t: p.t || '', s, c: s.replace(/ /g, ''), ocr: !!p.o,
       nr: p.n || '', bl: p.b || 0, ti: p.ti || '', inh: !!p.h, use: p.u || [], valid: p.g || [], refs: p.r || [],
+      k, aus: p.a || '', notes: p.x || [], ers: p.e || [], verz: !!p.v, alt: p.z || '', altc: p.z ? norm(p.z).replace(/\s+/g, '') : '',
     };
   });
+  S.nodePages = new Map();                  // Lesezeichen -> Seiten (auch über Unterknoten)
+  for (const p of S.pages) for (let k = p.k; k >= 0; k = S.toc[k][3]) {
+    if (!S.nodePages.has(k)) S.nodePages.set(k, []);
+    S.nodePages.get(k).push(p);
+  }
   // Blattnummer → Seiten; Bauarten und Gültigkeitsvermerke für die Filter
   S.byNr = new Map();
   for (const p of S.pages) if (p.nr) { if (!S.byNr.has(p.nr)) S.byNr.set(p.nr, []); S.byNr.get(p.nr).push(p); }
@@ -110,7 +120,18 @@ function parseNr(w) {
   if (!m[2] && !m[4] && !ebs) return null;     // "05" allein ist eine Zahl – nur "05." oder "ebs05" gilt als Nummer
   return [m[1], m[2], m[3]].filter(Boolean).join('.');
 }
-const fmtNr = p => p.nr ? `Ebs ${p.nr}${p.bl ? ' Bl.' + p.bl : ''}` : '';
+const fmtNr = p => { if (!p.nr) return ''; const n = p.bl ? nBl(p.nr) : 0; return `Ebs ${p.nr}${p.bl ? ' Bl.' + p.bl + (n > 1 && p.bl <= n ? ' von ' + n : '') : ''}`; };
+// Blattzahl je Zeichnung = höchste erkannte Blattnummer
+function nBl(nr) { if (!S.nBl || S.nBl.src !== S.pages) { S.nBl = new Map(); S.nBl.src = S.pages; for (const p of S.pages) if (p.nr && p.bl) S.nBl.set(p.nr, Math.max(S.nBl.get(p.nr) || 0, p.bl)); } return S.nBl.get(nr) || 0; }
+const nZg = ps => new Set(ps.map(p => p.nr).filter(Boolean)).size;   // Anzahl Zeichnungen in einer Seitenliste
+/* ---------- Favoriten (nur auf diesem Gerät) ---------- */
+let FAV = []; try { FAV = JSON.parse(localStorage.getItem('ebs3.fav') || '[]').filter(x => typeof x === 'string'); } catch {}
+const isFav = nr => FAV.includes(nr);
+function toggleFav(nr) { FAV = isFav(nr) ? FAV.filter(x => x !== nr) : [...FAV, nr].sort(); try { localStorage.setItem('ebs3.fav', JSON.stringify(FAV)); } catch {}
+  document.querySelectorAll(`[data-fav="${nr}"]`).forEach(favPaint); }
+function favPaint(b) { const on = isFav(b.dataset.fav); b.textContent = on ? '★' : '☆'; b.classList.toggle('on', on); b.title = on ? 'Aus den Favoriten entfernen' : 'Zu den Favoriten (Inhalt › Favoriten)'; b.setAttribute('aria-pressed', String(on)); }
+const favBtn = nr => nr ? `<span class="fav${isFav(nr) ? ' on' : ''}" role="button" tabindex="0" data-fav="${esc(nr)}" aria-pressed="${isFav(nr)}" title="${isFav(nr) ? 'Aus den Favoriten entfernen' : 'Zu den Favoriten (Inhalt › Favoriten)'}">${isFav(nr) ? '★' : '☆'}</span>` : '';
+document.addEventListener('click', ev => { const b = ev.target.closest('[data-fav]'); if (!b) return; ev.stopPropagation(); ev.preventDefault(); toggleFav(b.dataset.fav); }, true);
 /* Unscharfe Suche (Myers-Algorithmus): findet Stellen mit höchstens k Fehlern */
 const fuzzyOn = () => $('fuzzy').checked;
 function errLimit(len) { return len >= 9 ? 2 : len >= 5 ? 1 : 0; }
@@ -179,9 +200,13 @@ function search(q) {
       else if (t.peq && fuzzyHas(p.c, t)) score += 1;
       else continue outer;
     }
+    // alte Zeichnungsnummer (Ezs …) getroffen: dieses Blatt vor die Verzeichnisseiten
+    if (p.altc && inc.some(t => !t.num) && inc.every(t => t.num || p.altc.includes(t.c))) score += 40;
     for (const t of exc) if (p.c.includes(t.c) || (t.num && p.nr.startsWith(t.num))) continue outer;
     const inNr = !pre || p.nr.startsWith(pre);
-    if (!passesFilter(p)) { if (inNr) S.hidden++; continue; }
+    // vollständige Ebs-Nr. eingetippt: dieses Blatt immer zeigen, Filter gelten dann nicht
+    // (viele Blätter haben kein erkanntes „Verwendbar für“ und fielen sonst beim Filter „ohne Angabe“ raus)
+    if (!(inNr && pre.length === 8) && !passesFilter(p)) { if (inNr) S.hidden++; continue; }
     pool.push(p);                                          // für die Ziffernauswahl: alle Seiten zum Suchtext
     if (inNr) out.push({ p, score });
   }
@@ -193,7 +218,7 @@ function search(q) {
 /* ---------- Trefferliste ---------- */
 function run() {
   const q = el.q.value;
-  try { localStorage.setItem('ebs.q', q); } catch {}
+  try { localStorage.setItem('ebs3.q', q); } catch {}
   const r = search(q);
   el.list.textContent = ''; S.shown = 0;
   tq.length = 0;
@@ -216,7 +241,7 @@ function run() {
 
 /* ---------- Ebs-Nummernsuche: Ziffer für Ziffer (Hauptgruppe → Nebengruppe → Zeichnung) ---------- */
 const N = { digits: '', focus: false };
-try { N.digits = (localStorage.getItem('ebs.nr') || '').replace(/\D/g, '').slice(0, 6); } catch {}
+try { N.digits = (localStorage.getItem('ebs3.nr') || '').replace(/\D/g, '').slice(0, 6); } catch {}
 const nrPrefix = () => N.digits ? gotoFmt(N.digits).replace(/\.$/, '') : '';
 const STEP = ['Hauptgruppen eingrenzen', 'Hauptgruppe auswählen', 'Nebengruppen eingrenzen', 'Nebengruppe auswählen',
   'Zeichnungen eingrenzen', 'Zeichnung auswählen'];
@@ -225,7 +250,7 @@ function nrChanged() {
   const f = N.digits ? gotoFmt(N.digits) : '';
   $('nq').value = f;
   $('nqClear').hidden = !f;
-  try { localStorage.setItem('ebs.nr', N.digits); } catch {}
+  try { localStorage.setItem('ebs3.nr', N.digits); } catch {}
   if (!$('gotoWin').hidden && G.mode === 'list') gotoRender();
   run();
 }
@@ -233,7 +258,8 @@ function nrChanged() {
 const VERMERK = /\b(nur\s+)?(f[uü]r\s+bestehende(\s+Anlagen)?|f[uü]r\s+Neubau\s+ung[uü]ltig|nur\s+g[uü]ltig\s+f[uü]r\s+Teile\S*|Lagerbestand\s+aufbrauchen|f[uü]r\s+Beschaffung\s+und\s+Einbau\s+ung[uü]ltig)\b/gi;
 function cleanTitle(t) { return (t || '').replace(VERMERK, ' ').replace(/^[^A-Za-zÄÖÜäöü0-9]+/, '').replace(/[\s,;:/–-]+$/, '').replace(/\s+/g, ' ').trim(); }
 function goodTitle(t) { const l = (t.match(/[A-Za-zÄÖÜäöüß]/g) || []).length; return t.length >= 6 && l / t.length >= 0.75; }
-function ngName(k5) {                  // Name der Nebengruppe: erster gut lesbarer Blatttitel der Gruppe (eigene Namen hat die PDF nicht)
+function ngName(k5) {                  // Name der Nebengruppe: aus den Lesezeichen, sonst erster gut lesbarer Blatttitel
+  if (S.ngTitles[k5]) return S.ngTitles[k5];
   if (!S.ngNames || S.ngNames.src !== S.pages) {
     S.ngNames = new Map(); S.ngNames.src = S.pages;
     const all = new Map();
@@ -287,7 +313,7 @@ function renderGuide() {
     const ps = by.get(c), [main, sub] = optionText(k, ps);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'gopt';
     b.innerHTML = `<span class="gdig">${c}</span><span class="gtxt"><span class="gmain">${main}</span>`
-      + `<span class="gsub">${ps.length} ${ps.length === 1 ? 'Seite' : 'Seiten'}${sub ? ' · ' + sub : ''}</span></span>`;
+      + `<span class="gsub">${nZg(ps)} ${nZg(ps) === 1 ? 'Zeichnung' : 'Zeichnungen'} · ${ps.length} ${ps.length === 1 ? 'Seite' : 'Seiten'}${sub ? ' · ' + sub : ''}</span></span>`;
     b.onclick = () => { N.digits += c; nrChanged(); };
     g.append(b);
   }
@@ -307,36 +333,84 @@ function showMore() {
   }
   el.list.append(frag);
 }
+/* Anklickbare Karte als <div> statt <button>: in Firefox erreichen Klicks auf Elemente innerhalb eines
+   <button> (z. B. „Ersetzt durch Ebs …“) sonst nie das innere Element. */
+function clickBox(cls) {
+  const b = document.createElement('div'); b.className = cls;
+  b.setAttribute('role', 'button'); b.tabIndex = 0;
+  b.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === b) { e.preventDefault(); b.click(); }
+  });
+  return b;
+}
 function resultEl(r, i) {
-  const b = document.createElement('button'); b.className = 'hit'; b.type = 'button';
+  const b = clickBox('hit');
   b.onclick = () => openViewer(i);
   const c = document.createElement('img'); c.className = 'thumb'; c.dataset.page = r.p.n;
   c.alt = ''; c.decoding = 'async';
   thumbIO.observe(c);
   const info = document.createElement('div'); info.className = 'info';
-  info.innerHTML = `<div class="ptitle">${pageHead(r.p)}</div>${r.p.ti ? `<div class="ptname">${esc(r.p.ti)}</div>` : ''}`
+  const sub = r.p.ti || sectionOf(r.p).slice(0, -1).join(' › ');
+  info.innerHTML = `<div class="ptitle">${favBtn(r.p.nr)}${pageHead(r.p)}${r.p.alt ? ` <span class="palt">alt: ${esc(r.p.alt)}</span>` : ''}</div>${sub ? `<div class="ptname">${esc(sub)}</div>` : ''}`
     + `${badges(r.p)}<div class="snip">${snippet(r.p.t, S.inc.filter(t => !t.num))}</div>`;
   b.append(c, info);
   return b;
 }
+function nodeTitle(k) { return k >= 0 && S.toc[k] ? S.toc[k][1] : ''; }
+function sectionOf(p) {                   // oberster Abschnitt (z. B. „Technische Mitteilungen“) + Gruppe
+  const chain = [];
+  for (let k = p.k; k >= 0; k = S.toc[k][3]) chain.unshift(S.toc[k][1]);
+  return chain;
+}
 function pageHead(p) {
-  const nr = p.nr ? `<span class="nr">${esc(fmtNr(p))}</span>` : '';
-  return `${nr}<small>${nr ? ' · ' : ''}Seite ${p.n}${p.inh ? ' (Folgeseite)' : ''}</small>`;
+  const head = p.nr ? fmtNr(p) : nodeTitle(p.k);
+  const nr = head ? `<span class="nr">${esc(head.length > 70 ? head.slice(0, 68) + '…' : head)}</span>` : '';
+  return `${nr}<small>${nr ? ' · ' : ''}Seite ${p.n}${p.inh ? ' (Folgeseite)' : ''}${p.verz ? ' · Verzeichnis' : ''}</small>`;
 }
 function badges(p) {
   const v = p.valid.map(k => `<span class="badge warnb">${esc(S.validLabels[k] || k)}</span>`).join('');
+  const a = p.aus ? `<span class="badge">Ausgabe ${esc(p.aus)}</span>` : '';
   const u = p.use.map(k => `<span class="badge">${esc(k)}</span>`).join('');
-  return v || u ? `<div class="badges">${v}${u}</div>` : '';
+  const e = p.ers.filter(([kind, nr]) => nr !== p.nr).map(([kind, nr]) => { const ok = S.byNr.has(nr);
+    return `<span class="badge ersb${ok ? '' : ' miss'}" role="button" tabindex="0" data-ers="${esc(nr)}" title="${ok ? 'Blatt öffnen' : 'nicht in dieser PDF enthalten'}">${kind === 'd' ? 'Ersetzt durch' : 'Ersatz für'} Ebs ${esc(nr)} ${ok ? '›' : '(nicht enthalten)'}</span>`; }).join('');
+  return v || u || a || e ? `<div class="badges">${e}${v}${a}${u}</div>` : '';
 }
+/* „Ersetzt durch Ebs …“ antippen: dieses Blatt öffnen (in der Zeichnung mit Zurück) */
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-ers]');
+  if (!b) return;
+  ev.stopPropagation(); ev.preventDefault();
+  const nr = b.dataset.ers;
+  if (!findSheet(nr)) { missSearch(nr); return; }    // nicht in der PDF: statt Meldung die Blätter zeigen, die darauf verweisen
+  if (!$('toc').hidden) {                  // aus dem Inhalt heraus: Inhalt schließen, Blatt öffnen
+    $('toc').hidden = true;
+  }
+  if (!el.viewer.hidden) { if (!followRef(nr)) flash(`Ebs ${nr} ist in dieser PDF nicht enthalten.`); return; }
+  const t = findSheet(nr);
+  if (!t) { alert(`Ebs ${nr} ist in dieser PDF nicht enthalten.`); return; }
+  // Trefferliste NICHT ersetzen – sonst passen die angezeigten Einträge nach „zurück“ nicht mehr zu S.results
+  if (G.mode === 'list') closeGoto();
+  S.hitPos = -1; S.nav = [];
+  showPage(t.n);
+}, true);
 
+/* Verweisziel fehlt in der PDF: Volltextsuche nach der Nummer (findet die Blätter, die sie erwähnen) */
+function missSearch(nr) {
+  if (!el.viewer.hidden) $('vClose').click();
+  if (!$('toc').hidden) { T.path = []; if (history.state?.toc) history.back(); else closeToc(); }
+  if (G.mode === 'list') closeGoto();
+  N.digits = ''; $('nq').value = ''; $('nqClear').hidden = true; try { localStorage.setItem('ebs3.nr', ''); } catch {}
+  el.q.value = nr; run(); window.scrollTo(0, 0);
+  el.status.innerHTML = `<b>Ebs ${esc(nr)}</b> ist nicht in dieser PDF – Blätter, die darauf verweisen: ` + esc(el.status.textContent);
+}
 /* ---------- Filter: Hauptgruppe, Bauarten ("Verwendbar für"), Gültigkeitsvermerke ---------- */
 const F = { offUse: new Set(), offValid: new Set(), noUse: true };
 try {
-  const f = JSON.parse(localStorage.getItem('ebs.filter') || '{}');
+  const f = JSON.parse(localStorage.getItem('ebs3.filter') || '{}');
   F.offUse = new Set(f.offUse || []); F.offValid = new Set(f.offValid || []); F.noUse = f.noUse !== false;
 } catch {}
 function saveFilter() {
-  try { localStorage.setItem('ebs.filter', JSON.stringify({ offUse: [...F.offUse], offValid: [...F.offValid], noUse: F.noUse })); } catch {}
+  try { localStorage.setItem('ebs3.filter', JSON.stringify({ offUse: [...F.offUse], offValid: [...F.offValid], noUse: F.noUse })); } catch {}
 }
 function passesFilter(p) {
   if (p.valid.some(k => F.offValid.has(k))) return false;
@@ -360,6 +434,13 @@ function buildFilterUI() {
   for (const [u, c] of S.useTags) fu.append(chip(u, c, F.offUse.has(u), () => F.offUse.has(u) ? F.offUse.delete(u) : F.offUse.add(u)));
   fu.append(chip('ohne Angabe', S.pages.filter(p => !p.use.length).length, !F.noUse, () => { F.noUse = !F.noUse; }));
   const fv = $('fValid'); fv.textContent = '';
+  // ein Schalter für alle Ungültig-Vermerke (Neubau, Beschaffung und Einbau, ungültig)
+  const UNG = Object.keys(S.validLabels).filter(k => /ung[uü]ltig/i.test(S.validLabels[k])), allOff = UNG.length && UNG.every(k => F.offValid.has(k));
+  if (UNG.length) { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip ungall' + (allOff ? ' on' : '');
+    b.innerHTML = `${allOff ? '✓ ungültige ausgeblendet' : 'Alle ungültigen ausblenden'} <small>${S.pages.filter(p => p.valid.some(k => UNG.includes(k))).length}</small>`;
+    b.setAttribute('aria-pressed', String(!!allOff));
+    b.onclick = () => { UNG.forEach(k => allOff ? F.offValid.delete(k) : F.offValid.add(k)); buildFilterUI(); filterChanged(); };
+    fv.append(b); }
   const vc = new Map();
   for (const p of S.pages) for (const k of p.valid) vc.set(k, (vc.get(k) || 0) + 1);
   for (const k of Object.keys(S.validLabels)) {
@@ -372,6 +453,8 @@ function updateFilterCount() {
   const n = activeFilters();
   $('filterSum').textContent = n ? `Filter (${n} aktiv)` : 'Filter';
   $('filterSum').classList.toggle('active', !!n);
+  $('filterBtn').textContent = n ? `Filter ${n}` : 'Filter';
+  $('filterBtn').classList.toggle('on', !!n);
 }
 function filterChanged() { saveFilter(); updateFilterCount(); run(); }
 $('fReset').onclick = () => { F.offUse.clear(); F.offValid.clear(); F.noUse = true; saveFilter(); buildFilterUI(); run(); };
@@ -428,10 +511,12 @@ function helpEl() {
     <li>Groß/klein und Umlaute sind egal: <code>pruefung</code> = <code>Prüfung</code>.</li>
     <li><code>-wort</code> schließt Seiten mit diesem Begriff aus.</li>
     <li><code>"genaue folge"</code> sucht eine feste Wortfolge.</li>
-    <li><b>Unscharf</b> (Standard): findet auch Wörter mit Lesefehlern aus der Texterkennung, z. B. „nnchgespannt“ bei <code>nachgespannt</code>. Exakte Treffer stehen oben.</li>
+    <li><b>Ähnlich</b> (Standard): findet auch Wörter mit Lesefehlern aus der Texterkennung, z. B. „nnchgespannt“ bei <code>nachgespannt</code>. Exakte Treffer stehen oben. Antippen schaltet auf <b>Exakt</b> (nur genau geschriebene Wörter) und zurück.</li>
+    <li><b>Beste ↓</b>: Seiten mit den meisten und besten Treffern zuerst. Antippen schaltet auf <b>Seite ↓</b>: Treffer in der Reihenfolge der PDF-Seiten.</li>
     <li><b>Ebs-Nummernfeld</b> (zweites Feld): Ziffer für Ziffer eingeben – nach jeder Ziffer zeigt die Auswahl, welche Hauptgruppen, Nebengruppen und Zeichnungen in Frage kommen; antippen übernimmt die Ziffer. Mit Suchbegriffen kombinierbar, z. B. Nummer <code>10.01</code> + Text <code>klemme</code>.</li>
     <li>Im Textfeld gefundene Ebs-Nummern wie <code>05.71.32</code> finden auch Blätter, die darauf verweisen.</li>
-    <li><b>Inhalt</b>: Blätter nach Hauptgruppe → Gruppe → Blatt durchblättern.</li>
+    <li><b>Inhalt</b>: wie die Lesezeichen der PDF – Ebs-Hauptgruppen → Gruppe → Blatt.</li>
+    <li>Bei ersetzten Blättern steht „Ersetzt durch Ebs …“ – antippen öffnet das neue Blatt.</li>
     <li><b>Filter</b>: Bauarten („Verwendbar für“, z. B. Re 200, S-Bahn) und Gültigkeitsvermerke („Für Neubau ungültig“ …) ein- oder ausblenden.</li>
     <li>In der Zeichnung: <b>Fundstelle</b> zoomt nacheinander auf jede Markierung. <b>Ebs-Nr.</b> öffnet ein verschiebbares Fenster mit Ziffernblock: Nummer eintippen (Punkte kommen automatisch), das Blatt öffnet sich (immer Blatt 1), „← zurück zu …“ führt zurück. Zoomen mit Mausrad, Doppelklick oder zwei Fingern. Auf Handy und Tablet: nach links wischen = nächste Seite, nach rechts = vorige Seite.</li>
   </ul>`;
@@ -524,7 +609,7 @@ function openGoto(mode = 'view') {
   w.hidden = false;
   if (mode === 'list') renderGuide();
   try {
-    const pos = JSON.parse(localStorage.getItem('ebs.gotoPos') || 'null');
+    const pos = JSON.parse(localStorage.getItem('ebs3.gotoPos') || 'null');
     if (pos) { w.style.left = pos.x + 'px'; w.style.top = pos.y + 'px'; w.style.right = 'auto'; w.style.bottom = 'auto'; }
   } catch {}
   keepInView(w);
@@ -587,7 +672,7 @@ function keepInView(w) {
   });
   const end = () => {
     if (!d) return; d = null; keepInView(w);
-    try { localStorage.setItem('ebs.gotoPos', JSON.stringify({ x: parseInt(w.style.left), y: parseInt(w.style.top) })); } catch {}
+    try { localStorage.setItem('ebs3.gotoPos', JSON.stringify({ x: parseInt(w.style.left), y: parseInt(w.style.top) })); } catch {}
   };
   h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
   w.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => gotoKey(b.dataset.k)));
@@ -642,7 +727,47 @@ function navBack() {
   showPage(s.page);
   return true;
 }
-function drawRefs() { el.rl.textContent = ''; }   // antippbare Rahmen abgeschaltet (OCR-Positionen zu ungenau)
+function drawRefs() { el.rl.textContent = ''; S.links = []; }   // OCR-Seiten: keine antippbaren Rahmen (Positionen zu ungenau)
+/* Seiten mit echtem PDF-Text (v. a. die Verzeichnis-Tabellen): Ebs-Nummern wie „Ers. d. Ebs 01.01.05“ oder
+   die blauen Zeichnungsnummern antippbar machen. Auf anderen Seiten nur Nummern mit „Ebs“ davor. */
+const LINK_NR = /(?<![\d.])(\d{2}\.\d{2}\.\d{2})(?![.\d])/g;
+function linkRects(items, vp, pinfo) {
+  const out = [];
+  for (const it of items) {
+    const s = it.str || '';
+    if (s.length < 8 || (!pinfo?.verz && !/ebs/i.test(s))) continue;
+    let tx, fh, ca, sa, x0, y0, w;
+    for (const m of s.matchAll(LINK_NR)) {
+      const nr = m[1];
+      if (nr === pinfo?.nr || !findSheet(nr)) continue;
+      if (!tx) {
+        tx = pdfjsLib.Util.transform(vp.transform, it.transform);
+        fh = Math.hypot(tx[2], tx[3]) || 1;
+        const a = Math.atan2(tx[1], tx[0]); ca = Math.cos(a); sa = Math.sin(a);
+        x0 = tx[4] + fh * sa; y0 = tx[5] - fh * ca;
+        w = it.width || fh * 0.55 * s.length;
+      }
+      // „Ebs “ davor mit in die Fläche nehmen (größeres Ziel zum Antippen)
+      const pre = /ebs\s*$/i.exec(s.slice(0, m.index));
+      const i0 = pre ? pre.index : m.index, i1 = m.index + nr.length;
+      const t0 = w * i0 / s.length, t1 = w * i1 / s.length, u = fh * 1.15;
+      const pts = [[t0, 0], [t1, 0], [t0, u], [t1, u]].map(([t, v]) => [x0 + t * ca - v * sa, y0 + t * sa + v * ca]);
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      const bx = Math.min(...xs), by = Math.min(...ys);
+      out.push({ nr, x: bx, y: by, w: Math.max(...xs) - bx, h: Math.max(...ys) - by });
+    }
+  }
+  return out;
+}
+function drawLinks(links) {
+  S.links = links; el.rl.textContent = '';
+  for (const l of links) {
+    const d = document.createElement('div');
+    d.className = 'ref lnk'; d.dataset.ers = l.nr; d.title = `Ebs ${l.nr} öffnen`;
+    el.rl.append(d);
+  }
+  layout();
+}
 let flashT = 0;
 function flash(text) { msg(text); clearTimeout(flashT); flashT = setTimeout(() => msg(''), 2500); }
 
@@ -667,7 +792,8 @@ function closeViewer() {
 }
 function updateTitle() {
   const p = S.pages[S.cur - 1];
-  const lbl = p && p.nr ? `${fmtNr(p)} · ` : '';
+  const nt = p && !p.nr ? nodeTitle(p.k) : '';
+  const lbl = p && p.nr ? `${fmtNr(p)} · ` : nt ? `${nt.length > 50 ? nt.slice(0, 48) + '…' : nt} · ` : '';
   let t = `${lbl}Seite ${S.cur}/${S.numPages}`;
   const back = S.nav[S.nav.length - 1];
   $('vBack').hidden = !back;
@@ -678,6 +804,7 @@ function updateTitle() {
   if (S.hitPos >= 0) t += ` · Treffer ${S.hitPos + 1}/${S.results.length}`;
   if (S.rects.length) t += ` · ${S.rects.length} Markierung${S.rects.length === 1 ? '' : 'en'}`;
   el.vTitle.textContent = t;
+  const vf = $('vFav'); vf.hidden = !(p && p.nr); if (p && p.nr) { vf.dataset.fav = p.nr; favPaint(vf); }
   $('vPrevHit').disabled = !(S.hitPos > 0);
   $('vNextHit').disabled = !(S.hitPos >= 0 && S.hitPos < S.results.length - 1);
   $('vPrevPage').disabled = S.cur <= 1;
@@ -712,9 +839,11 @@ async function loadPage() {
   layout(); el.scroller.scrollTo(0, 0);
 
   const pinfo = S.pages[S.cur - 1];
+  const tcP = pinfo?.ocr ? null : page.getTextContent();
+  tcP?.then(tc => { if (seq === pageSeq) drawLinks(linkRects(tc.items, S.base, pinfo)); }).catch(() => {});
   const rectsP = pinfo?.ocr
     ? S.bundle.words(S.cur).then(w => ocrRects(w, S.inc))
-    : page.getTextContent().then(tc => hitRects(tc.items, S.inc, S.base));
+    : tcP.then(tc => hitRects(tc.items, S.inc, S.base));
   rectsP.then(rects => {
     if (seq !== pageSeq) return;
     S.rects = rects;
@@ -753,11 +882,11 @@ function layout() {
     d.style.width = r.w * sc + 4 + 'px'; d.style.height = r.h * sc + 4 + 'px';
     d.style.transform = r.a ? `rotate(${r.a}rad)` : '';
   }
-  const refs = (S.pages[S.cur - 1] || {}).refs || [], rk = el.rl.children;
-  for (let i = 0; i < rk.length && i < refs.length; i++) {
-    const r = refs[i], d = rk[i];
-    d.style.left = r[2] * sc - 2 + 'px'; d.style.top = r[3] * sc - 2 + 'px';
-    d.style.width = r[4] * sc + 4 + 'px'; d.style.height = r[5] * sc + 4 + 'px';
+  const links = S.links || [], rk = el.rl.children;
+  for (let i = 0; i < rk.length && i < links.length; i++) {
+    const r = links[i], d = rk[i];
+    d.style.left = r.x * sc - 2 + 'px'; d.style.top = r.y * sc - 2 + 'px';
+    d.style.width = r.w * sc + 4 + 'px'; d.style.height = r.h * sc + 4 + 'px';
   }
 }
 
@@ -908,8 +1037,8 @@ window.addEventListener('popstate', () => {
   else if (!$('toc').hidden) closeToc();
 });
 
-/* ---------- Inhalt: Hauptgruppe → Gruppe (xx.yy) → Blätter ---------- */
-const T = { hg: '', grp: '' };
+/* ---------- Inhalt: Lesezeichenbaum der PDF (Hauptgruppen, Gruppen, Blätter, Technische Mitteilungen …) ---------- */
+const T = { path: [] };                    // Pfad der geöffneten Lesezeichen (Indizes in S.toc)
 function sheets() {
   if (!S.sheetList || S.sheetList.src !== S.pages) {
     S.sheetList = [...S.byNr.entries()]
@@ -919,62 +1048,86 @@ function sheets() {
   }
   return S.sheetList;
 }
+function children(k) {
+  if (!S.tocKids || S.tocKids.src !== S.toc) {
+    S.tocKids = new Map(); S.tocKids.src = S.toc;
+    S.tocNotes = new Map();
+    // Verweis-Lesezeichen unter einem Ebs-Blatt (z. B. „TM 01 / 1999“ unter Ebs 10.01.02), das auf eine Seite
+    // außerhalb des Blatts zeigt: nur Hinweis, sonst würde das Blatt im Inhalt als Ordner erscheinen
+    const endOf = p => { for (let j = p + 1; j < S.toc.length; j++) if (S.toc[j][0] <= S.toc[p][0]) return S.toc[j][2]; return Infinity; };
+    const isRef = n => { const P = S.toc[n[3]]; if (!P || !/^Ebs \d\d\.\d\d\.\d/.test(P[1])) return false;
+      return n[2] < P[2] || n[2] >= Math.max(endOf(n[3]), P[2] + 1); };
+    S.toc.forEach((n, i) => {
+      const m = n[4] || isRef(n) ? S.tocNotes : S.tocKids;  // n[4]: Hinweis wie „ersetzt durch Ebs …“
+      if (!m.has(n[3])) m.set(n[3], []);
+      m.get(n[3]).push(i);
+    });
+  }
+  return S.tocKids.get(k) || [];
+}
+function tocNotes(k) { children(-1); return (S.tocNotes.get(k) || []).map(i => S.toc[i][1]); }
 function openToc() {
   if (!S.pages.length) return;
-  T.hg = ''; T.grp = '';
+  T.path = [];
   $('toc').hidden = false; document.body.classList.add('viewing');
   history.pushState({ toc: true }, '');
   renderToc();
 }
 function closeToc() { $('toc').hidden = true; document.body.classList.remove('viewing'); }
+const tocUp = () => { $('tocClose').hidden = !T.path.length; document.querySelector('#toc > .tocbar').hidden = !T.path.length; };   // Kopf mit ← nur in Unterebenen (oben steht schon „Inhalt“)
 function tocRow(main, sub, count, onClick, extra = '') {
-  const b = document.createElement('button'); b.type = 'button'; b.className = 'tocrow';
+  const b = clickBox('tocrow');
   b.innerHTML = `<span class="tmain">${main}</span>${count != null ? `<span class="tcount">${count}</span>` : ''}`
     + (sub ? `<span class="tsub">${sub}</span>` : '') + extra;
   b.onclick = onClick;
   return b;
 }
+function nodeStart(k) {                     // erste Seite eines Lesezeichens (Zielseite)
+  const pg = S.toc[k][2];
+  return pg > 0 && pg <= S.pages.length ? S.pages[pg - 1] : null;
+}
 function renderToc() {
   const list = $('tocList'); list.textContent = '';
-  const all = sheets().filter(s => passesFilter(s.p));
+  const cur = T.path.length ? T.path[T.path.length - 1] : -1;
+  if (cur === 'fav') { renderFav(list); return; }
+  $('tocPath').textContent = cur < 0 ? 'Inhalt' : S.toc[cur][1]; tocUp();
+  if (cur < 0) list.append(tocRow('★ Favoriten', FAV.length ? '' : 'Stern ☆ an einer Zeichnung antippen, um sie hier zu sammeln', `${FAV.length} ›`, () => { T.path.push('fav'); renderToc(); list.scrollTop = 0; }));
   const n = activeFilters();
-  const note = n ? `<div class="tocnote">${n} Filter aktiv – ausgeblendete Blätter fehlen hier.</div>` : '';
-  list.insertAdjacentHTML('beforeend', note);
-  if (!T.hg) {
-    $('tocPath').textContent = 'Inhalt – Hauptgruppen';
-    const groups = new Map();
-    for (const s of all) { const k = s.nr.slice(0, 2); groups.set(k, (groups.get(k) || 0) + 1); }
-    for (const [k, c] of [...groups.entries()].sort()) {
-      list.append(tocRow(`<b>${k}</b> ${esc(S.hg[k] || '')}`, '', c, () => { T.hg = k; renderToc(); list.scrollTop = 0; }));
-    }
-  } else if (!T.grp) {
-    $('tocPath').textContent = `${T.hg} ${S.hg[T.hg] || ''}`;
-    const groups = new Map();
-    for (const s of all) if (s.nr.startsWith(T.hg + '.')) {
-      const k = s.nr.slice(0, 5);
-      if (!groups.has(k)) groups.set(k, { c: 0, first: s });
-      groups.get(k).c++;
-    }
-    for (const [k, g] of groups) {
-      list.append(tocRow(`<b>${k}</b>`, esc(g.first.p.ti || ''), g.c, () => { T.grp = k; renderToc(); list.scrollTop = 0; }));
-    }
-  } else {
-    $('tocPath').textContent = `${T.grp} · ${S.hg[T.hg] || ''}`;
-    const grp = all.filter(s => s.nr.startsWith(T.grp + '.'));
-    grp.forEach((s, i) => {
-      list.append(tocRow(`<b>Ebs ${s.nr}</b>`, esc(s.p.ti || ''), s.pages > 1 ? `${s.pages} S.` : null, () => {
-        S.results = grp.map(x => ({ p: x.p, score: 0 })); S.inc = []; S.fromToc = true;
-        $('toc').hidden = true;
-        openViewer(i);
-      }, badges(s.p)));
-    });
-  }
-  if (!list.querySelector('.tocrow')) list.insertAdjacentHTML('beforeend', '<div class="empty">Keine Blätter (Filter prüfen).</div>');
+  if (n) list.insertAdjacentHTML('beforeend', `<div class="tocnote">${n} Filter aktiv – ausgeblendete Blätter fehlen hier.</div>`);
+  const kids = children(cur).filter(k => S.toc[k][2] > 0);
+  const leaves = kids.filter(k => !children(k).some(c => S.toc[c][2] > 0));
+  kids.forEach(k => {
+    const own = S.nodePages.get(k) || [];
+    const vis = own.filter(passesFilter);
+    if (own.length && !vis.length) return;                    // durch Filter ausgeblendet
+    const start = nodeStart(k);
+    const hasKids = !leaves.includes(k);
+    const notes = tocNotes(k);
+    const sub = [start && start.nr && start.ti && !hasKids ? start.ti : '', ...notes].filter(Boolean).map(esc).join(' · ');
+    const nz = nZg(vis), cnt = hasKids ? (nz ? `${nz} Zg. · ` : '') + `${vis.length} S. ›` : (vis.length > 1 ? `${vis.length} S.` : null);
+    list.append(tocRow(esc(S.toc[k][1]), sub, cnt, () => {
+      if (hasKids) { T.path.push(k); renderToc(); list.scrollTop = 0; return; }
+      // Blatt/Dokument öffnen; ‹ › Treffer blättert durch die Einträge dieser Ebene
+      const items = leaves.map(nodeStart).filter(Boolean);
+      S.results = items.map(p => ({ p, score: 0 })); S.inc = []; S.fromToc = true;
+      $('toc').hidden = true;
+      openViewer(Math.max(0, items.indexOf(start)));
+    }, start && !hasKids ? badges(start) : ''));
+  });
+  if (!list.querySelector('.tocrow')) list.insertAdjacentHTML('beforeend', '<div class="empty">Keine Einträge (Filter prüfen).</div>');
 }
-$('tocBtn').onclick = openToc;
+// Favoriten-Liste im Inhalt (Blatt 1 je Zeichnung, ‹ › Treffer blättert durch die Favoriten)
+function renderFav(list) {
+  $('tocPath').textContent = '★ Favoriten'; tocUp();
+  const items = FAV.map(nr => ({ nr, p: findSheet(nr) }));
+  if (!items.length) { list.insertAdjacentHTML('beforeend', '<div class="empty">Noch keine Favoriten. In der Trefferliste oder oben im Blatt den Stern ☆ antippen.</div>'); return; }
+  const ok = items.filter(x => x.p).map(x => x.p);
+  for (const { nr, p } of items) list.append(tocRow(`${favBtn(nr)}Ebs ${esc(nr)}`, p ? esc(cleanTitle(p.ti)) : 'nicht in dieser PDF enthalten', null, () => {
+    if (!p) return; S.results = ok.map(q => ({ p: q, score: 0 })); S.inc = []; S.fromToc = true; $('toc').hidden = true; openViewer(ok.indexOf(p)); }, p ? badges(p) : ''));
+}
+$('tocBtn').onclick = () => { closeViews('toc'); openToc(); };
 $('tocClose').onclick = () => {
-  if (T.grp) { T.grp = ''; renderToc(); }
-  else if (T.hg) { T.hg = ''; renderToc(); }
+  if (T.path.length) { T.path.pop(); renderToc(); }
   else if (history.state?.toc) history.back(); else closeToc();
 };
 
@@ -985,6 +1138,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeGoto(); return; }
   }
   if (el.viewer.hidden) {
+    if (e.key === 'Escape' && $('filters').open) { $('filters').open = false; return; }
     if (e.key === 'Escape' && !$('toc').hidden) $('tocClose').click();
     else if (e.key === '/' && document.activeElement !== el.q) { e.preventDefault(); el.q.focus(); }
     return;
@@ -1174,10 +1328,12 @@ async function refreshState(msg) {
   let t;
   if (!st) t = 'Dieser Browser kann keine Daten offline speichern. Bitte Safari (ab iOS 17), Chrome oder Edge verwenden – und die Seite über https öffnen.';
   else if (st.done) t = `✓ Daten auf diesem Gerät · Stand ${fmtDate(st.meta.created)} · PDF ${mb(st.pdfBytes)}, Suchdaten ${mb(st.dataBytes)}`;
+  else if (st.meta && st.pdf && st.pdf.size === st.meta.pdfSize && !st.meta.datenSize) t = `✓ PDF geladen (${mb(st.pdfBytes)}). Es fehlen noch die Suchdaten – „Dateien wählen“ und „ebs-daten.bin“ auswählen.`;
   else if (st.pdfBytes || st.dataBytes) t = `Unvollständig (PDF ${mb(st.pdfBytes)}${st.meta ? ' von ' + mb(st.meta.pdfSize) : ''}). „Daten vom PC laden“ setzt fort.`;
   else t = 'Noch keine Daten auf diesem Gerät.';
   $('stateBox').textContent = msg || t;
   $('setupClose').hidden = !(st && st.done);
+  $('setupBar').hidden = !(st && st.done);
   $('wipe').hidden = !(st && (st.pdfBytes || st.dataBytes));
   try {
     const e = await navigator.storage.estimate();
@@ -1225,8 +1381,9 @@ async function loadFromPc() {
     if (old && (old.pdfSize !== info.pdfSize || old.pdfTime !== info.pdfTime)) await Store.removeFile(Store.PDF);
     if (old && (old.datenSize !== info.datenSize || old.datenTime !== info.datenTime)) await Store.removeFile(Store.DATA);
     await Store.writeMeta({ pdfSize: info.pdfSize, pdfTime: info.pdfTime, datenSize: info.datenSize, datenTime: info.datenTime, source: 'pc' });
-    await Store.download('ebs-daten.bin', Store.DATA, info.datenSize, (p, t) => progress('Suchdaten', p, t));
-    await Store.download('doc.pdf', Store.PDF, info.pdfSize, (p, t) => progress('Zeichnungen (PDF)', p, t));
+    progress('Schritt 1 von 2 – Zeichnungen (PDF)', 0, info.pdfSize);
+    await Store.download('doc.pdf', Store.PDF, info.pdfSize, (p, t) => progress('Schritt 1 von 2 – Zeichnungen (PDF)', p, t));
+    await Store.download('ebs-daten.bin', Store.DATA, info.datenSize, (p, t) => progress('Schritt 2 von 2 – Suchdaten', p, t));
     await finishSetup();
   } catch (e) {
     await refreshState('Fehler: ' + (e.message || e));
@@ -1241,28 +1398,41 @@ async function importPicked(files) {
   const pdf = arr.find(f => /\.pdf$/i.test(f.name));
   const dat = arr.find(f => /\.bin$/i.test(f.name));
   // Nur eine der beiden Dateien gewählt: geht, wenn die andere schon vollständig auf dem Gerät liegt
-  // (z. B. neue Suchdaten nach Korrekturen – die 650 MB große PDF bleibt dann einfach liegen)
+  // (z. B. neue Suchdaten nach Korrekturen – die 1 GB große PDF bleibt dann einfach liegen)
   const st = await Store.status().catch(() => null);
   const old = st && st.meta;
   const havePdf = !!(old && st.pdf && st.pdf.size === old.pdfSize);
   const haveDat = !!(old && st.data && st.data.size === old.datenSize);
   if (!pdf && !dat) { await refreshState('Bitte die PDF und/oder „ebs-daten.bin“ auswählen.'); return; }
-  if (!pdf && !havePdf) { await refreshState('Auf diesem Gerät fehlt noch die PDF – bitte die PDF und „ebs-daten.bin“ zusammen auswählen.'); return; }
-  if (!dat && !haveDat) { await refreshState('Auf diesem Gerät fehlen noch die Suchdaten – bitte die PDF und „ebs-daten.bin“ zusammen auswählen.'); return; }
+  if (!pdf && !havePdf) { await refreshState('Auf diesem Gerät fehlt noch die PDF – bitte zuerst die PDF (Zeichnungsverzeichnis) auswählen.'); return; }
   setBusy(true);
+  let wake = null;
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
   try {
     navigator.storage.persist?.().catch(() => {});
     if (dat && dat.size < 1e6) throw new Error(`„${dat.name}“ ist nur ${dat.size.toLocaleString('de-DE')} Bytes groß – vermutlich noch nicht aus OneDrive heruntergeladen. In der OneDrive-App „Offline verfügbar machen“ und erneut wählen.`);
-    for (const f of [dat, pdf]) if (f) await Store.checkProtected(f, 'Die gewählten Dateien');
+    for (const f of [pdf, dat]) if (f) await Store.checkProtected(f, 'Die gewählten Dateien');
     releaseData();
     const pdfSize = pdf ? pdf.size : old.pdfSize;
-    await Store.writeMeta({ ...(pdf ? {} : { pdfPw: old.pdfPw || '' }), pdfSize, datenSize: dat ? dat.size : old.datenSize, source: 'datei' });
+    const keepDat = !dat && haveDat;                 // vorhandene Suchdaten bleiben (z. B. nur neue PDF)
+    await Store.writeMeta({ ...(pdf ? {} : { pdfPw: old.pdfPw || '' }), pdfSize, datenSize: dat ? dat.size : keepDat ? old.datenSize : 0, source: 'datei' });
     // erst vollständig in den App-Speicher kopieren, dann prüfen (direktes Lesen aus dem Auswahldialog ist unter iOS unzuverlässig)
-    if (dat) await Store.importFile(dat, Store.DATA, (p, t) => progress('Suchdaten', p, t));
+    // Reihenfolge: zuerst die PDF (Zeichnungsverzeichnis), dann die Suchdaten
+    const step = (n, label) => pdf && dat ? `Schritt ${n} von 2 – ${label}` : label;
+    if (pdf) { progress(step(1, 'Zeichnungen (PDF)'), 0, pdf.size); await Store.importFile(pdf, Store.PDF, (p, t) => progress(step(1, 'Zeichnungen (PDF)'), p, t)); }
+    if (!dat && !keepDat) {                          // Erstinstallation, bisher nur die PDF: prüfen und auf die Suchdaten warten
+      $('progText').textContent = 'Prüfe PDF …';
+      let pw;
+      try { pw = await verifyPdf(await Store.file(Store.PDF), {}, ''); }
+      catch (e) { await Store.removeFile(Store.PDF); throw e; }
+      await Store.writeMeta({ ...(await Store.readMeta()), pdfPw: pw });
+      await refreshState('✓ PDF geladen. Jetzt „Dateien wählen“ und „ebs-daten.bin“ auswählen.');
+      return;
+    }
+    if (dat) { progress(step(2, 'Suchdaten'), 0, dat.size); await Store.importFile(dat, Store.DATA, (p, t) => progress(step(2, 'Suchdaten'), p, t)); }
     let head;
     try { head = (await Store.openBundle()).head; }
     catch (e) { throw new Error(dat ? `${e.message} · ${await Store.describe(dat, 'Gewählt „' + dat.name + '“')}` : e.message); }
-    if (pdf) await Store.importFile(pdf, Store.PDF, (p, t) => progress('Zeichnungen (PDF)', p, t));
     // Die offizielle Fassung (z. B. EbsPDF_03_2026.pdf) ist anders groß und ggf. passwortgeschützt –
     // geprüft wird deshalb, ob sie sich öffnen lässt und gleich viele Seiten hat wie die Suchdaten.
     $('prog').hidden = false;
@@ -1281,6 +1451,7 @@ async function importPicked(files) {
     await refreshState('Fehler: ' + (e.message || e));
   } finally {
     setBusy(false); $('pick').value = '';
+    try { await wake?.release(); } catch {}
   }
 }
 /* PDF zur Probe öffnen; bei Passwortschutz nachfragen. Gibt das Passwort zurück ('' ohne Schutz). */
@@ -1348,8 +1519,44 @@ async function boot() {
   catch (e) { showSetup('Die gespeicherten Daten konnten nicht gelesen werden: ' + (e.message || e)); return; }
   checkUpdate();
 }
-$('dataBtn').onclick = () => showSetup();
+$('dataBtn').onclick = () => { closeViews('data'); showSetup(); };
+
+/* Freigabe-Link zum OneDrive-Ordner (PDF, ebs-daten.bin) – nur auf diesem Gerät gespeichert, nie im Code */
+const LINK_KEY = 'ebs3.shareLink';
+window.EBS_LINK = () => { try { const v = localStorage.getItem(LINK_KEY) || ''; return /^https:\/\//i.test(v) ? v : ''; } catch { return ''; } };
+function showLink() { const v = window.EBS_LINK(), a = $('shareOpen'); a.hidden = !v; if (v) a.href = v; }
+$('shareLink').value = window.EBS_LINK(); showLink();
+$('shareLink').addEventListener('input', e => { const v = e.target.value.trim();
+  try { if (/^https:\/\//i.test(v)) localStorage.setItem(LINK_KEY, v); else if (!v) localStorage.removeItem(LINK_KEY); } catch {}
+  showLink(); });
 $('setupClose').onclick = () => { $('setup').hidden = true; };
+$('setupBack').onclick = () => $('setupClose').click();
+/* Knopfreihe im Kopf: Filter als eigene Seite mit ← oben, Sortierung und Unscharf als Umschalter */
+/* Inhalt, Daten, Filter öffnen unter den beiden Knopfreihen (die bleiben stehen, kein Zurück nötig);
+   „Suche“ schließt sie wieder. Welche Seite offen ist, ergibt sich aus #toc/#setup/#filters. */
+function syncView() {
+  const v = !$('toc').hidden ? 'toc' : !$('setup').hidden ? 'data' : $('filters').open ? 'filter' : 'search';
+  document.body.classList.toggle('ovl', v !== 'search');
+  for (const [b, w] of [['eSearch', 'search'], ['tocBtn', 'toc'], ['dataBtn', 'data']]) $(b).classList.toggle('on', v === w);
+  $('filterBtn').classList.toggle('sel', v === 'filter');
+  document.documentElement.style.setProperty('--hdr', Math.round(document.querySelector('header.bar').getBoundingClientRect().bottom) + 'px');
+}
+new MutationObserver(syncView).observe($('toc'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(syncView).observe($('setup'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(syncView).observe($('filters'), { attributes: true, attributeFilter: ['open'] });
+window.addEventListener('resize', syncView);
+function closeViews(keep) {
+  if (keep !== 'toc' && !$('toc').hidden) { T.path = []; if (history.state?.toc) history.back(); else closeToc(); }
+  if (keep !== 'data' && S.pages.length) $('setup').hidden = true;
+  if (keep !== 'filter') $('filters').open = false;
+}
+$('eSearch').addEventListener('click', () => closeViews());
+$('filterBtn').onclick = () => { closeViews('filter'); $('filters').open = true; $('filters').scrollTop = 0; };
+$('filterBack').onclick = () => { $('filters').open = false; };
+const sortLbl = () => { $('sortBtn').textContent = el.sort.value === 'page' ? 'Seite ↓' : 'Beste ↓'; };
+$('sortBtn').onclick = () => { el.sort.value = el.sort.value === 'page' ? 'rel' : 'page'; sortLbl(); el.sort.dispatchEvent(new Event('change')); };
+const fuzzyLbl = () => { $('fuzzyBtn').textContent = $('fuzzy').checked ? 'Ähnlich' : 'Exakt'; };
+$('fuzzyBtn').onclick = () => { $('fuzzy').checked = !$('fuzzy').checked; fuzzyLbl(); $('fuzzy').dispatchEvent(new Event('change')); };
 $('fromPc').onclick = loadFromPc;
 $('pick').onchange = e => importPicked(e.target.files);
 $('wipe').onclick = wipe;
@@ -1361,8 +1568,9 @@ el.q.addEventListener('input', () => { syncClear(); clearTimeout(qT); qT = setTi
 $('qClear').onclick = () => { el.q.value = ''; syncClear(); run(); el.q.focus(); };
 el.q.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(qT); run(); el.q.blur(); } });
 el.sort.addEventListener('change', run);
-$('fuzzy').addEventListener('change', () => { try { localStorage.setItem('ebs.fuzzy', $('fuzzy').checked ? '1' : '0'); } catch {} run(); });
-try { el.q.value = localStorage.getItem('ebs.q') || ''; if (localStorage.getItem('ebs.fuzzy') === '0') $('fuzzy').checked = false; } catch {}
+$('fuzzy').addEventListener('change', () => { try { localStorage.setItem('ebs3.fuzzy', $('fuzzy').checked ? '1' : '0'); } catch {} run(); });
+try { el.q.value = localStorage.getItem('ebs3.q') || ''; if (localStorage.getItem('ebs3.fuzzy') === '0') $('fuzzy').checked = false; } catch {}
+fuzzyLbl(); sortLbl();
 syncClear();
 $('nq').value = N.digits ? gotoFmt(N.digits) : ''; $('nqClear').hidden = !N.digits;
 boot();
@@ -1381,3 +1589,4 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 }
 $('updGo').onclick = () => location.reload();
 $('updLater').onclick = () => { $('updBar').hidden = true; };
+syncView();
