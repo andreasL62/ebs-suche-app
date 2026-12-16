@@ -324,3 +324,33 @@ body.ovl .tocbar { padding-top: 10px; }
 .badge.ersb.miss:hover { background: transparent; color: var(--muted); }
 .chip.ungall { background: transparent; color: #c0392b; border-color: #d9534f; font-weight: 600; flex-basis: 100%; text-align: left; }
 .chip.ungall.on { background: #d9534f; color: #fff; }
+
+/* Einrichtung neuer Kollegen: PIN-Fenster, QR-Codes, Meldung */
+.modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-start; justify-content: center;
+  background: rgba(0,0,0,.45); padding: calc(12px + env(safe-area-inset-top)) 12px 12px; overflow: auto; }
+.modal[hidden] { display: none; }
+.modalbox { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px;
+  padding: 16px 18px; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+.modalbox h2 { margin: 0 0 8px; font-size: 18px; }
+.pinbox { max-width: 360px; margin-top: 10vh; }
+.pinbox input { display: block; width: 100%; font-size: 24px; letter-spacing: 6px; text-align: center; padding: 8px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+.pinbox .row > button { flex: 1 1 0; width: auto; }
+#pinErr { min-height: 1.2em; margin: 6px 0; }
+.qrbox { max-width: 900px; }
+.qrhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.qrhead .iconbtn { height: 38px; }
+.qrwarn { margin: 6px 0 12px; }
+.qrlist { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+.qrfig { margin: 0; flex: 1 1 260px; max-width: 320px; text-align: center; border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.qrfig figcaption { font-weight: 700; margin-bottom: 6px; }
+.qrfig svg { width: 100%; height: auto; max-width: 260px; border-radius: 6px; }
+.qrnone { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; max-width: 260px; margin: 0 auto;
+  border: 2px dashed var(--line); border-radius: 6px; color: var(--muted); padding: 12px; }
+.qrhow { font-size: 14px; margin-top: 12px; }
+.qrhow p { margin: 6px 0; }
+@media (max-width: 600px) { .qrfig { flex-basis: 100%; } }
+#toast { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 95;
+  max-width: min(92vw, 520px); background: var(--text); color: var(--panel); border-radius: 10px; padding: 10px 14px;
+  font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.3); }
+#toast[hidden] { display: none; }

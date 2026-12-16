@@ -102,6 +102,23 @@
       <div id="progText">…</div>
       <progress id="progBar" value="0" max="1"></progress>
     </div>
+    <div class="card" id="zugCard">
+      <h2>Zugang einfügen</h2>
+      <p class="muted small">Kopierten Einrichtungs-Link vom Admin hier einfügen (iPhone: in der Kamera auf den gelben Link lange drücken → „Link kopieren“). Der Zugang wird nur auf diesem Gerät gespeichert.</p>
+      <div class="linkrow">
+        <input id="zugIn" type="url" inputmode="url" placeholder="Link einfügen" autocomplete="off" spellcheck="false" aria-label="Einrichtungs-Link einfügen">
+        <button id="zugOk" type="button" class="secbtn">Übernehmen</button>
+      </div>
+      <p id="zugMsg" class="muted small" role="status"></p>
+    </div>
+    <div class="card" id="admCard">
+      <h2>Einrichtung neuer Kollegen</h2>
+      <p id="admInfo" class="muted small"></p>
+      <div class="row">
+        <button id="qrBtn" type="button" class="secbtn" hidden>Codes für neuen Kollegen</button>
+        <button id="admSet" type="button" class="secbtn">Admin einrichten</button>
+      </div>
+    </div>
     <div class="row">
       <button id="setupClose" class="secbtn" hidden>Zur Suche</button>
       <button id="wipe" class="secbtn danger" hidden>Daten von diesem Gerät löschen</button>
@@ -176,7 +193,25 @@
   <button id="updLater" type="button" aria-label="Später">✕</button>
 </div>
 
+<div id="pinWin" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+  <div class="modalbox pinbox">
+    <h2 id="pinTitle">PIN</h2>
+    <p id="pinText" class="muted small"></p>
+    <input id="pinIn" type="password" inputmode="numeric" autocomplete="off" aria-label="PIN">
+    <p id="pinErr" class="warn small" role="alert"></p>
+    <div class="row"><button id="pinOk" type="button" class="primarybtn">OK</button><button id="pinNo" type="button" class="secbtn">Abbrechen</button></div>
+  </div>
+</div>
+
+<div id="qrWin" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+  <div class="modalbox qrbox">
+    <div class="qrhead"><h2 id="qrTitle">Codes für neuen Kollegen</h2><button id="qrClose" type="button" class="iconbtn" aria-label="Schließen">✕</button></div>
+    <div id="qrBody"></div>
+  </div>
+</div>
+
 <script src="lib/pdf.min.js"></script>
+<script src="qr.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>
 </body>

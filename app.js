@@ -3,6 +3,55 @@
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 
+/* ---------- Einrichtung neuer Kollegen per QR-Code ----------
+   Admin (Daten → Einrichtung) zeigt Codes: 1 App-Adresse, 2… je Zugang APP#schluessel=<base64url>.
+   Gescannt öffnet sich die App mit dem Zugang in der Adresse; er wird geprüft, nur auf dem Gerät gespeichert (localStorage)
+   und sofort aus der Adresszeile gelöscht. Derselbe Link geht auch zum Einfügen (iPhone: Home-Bildschirm hat eigene Daten).
+   Zugangsdaten stehen nie im Code – die Codes entstehen nur zur Laufzeit aus dem Gerätespeicher des Admins. */
+const B64U = {
+  enc: s => { let b = ''; for (const c of new TextEncoder().encode(s)) b += String.fromCharCode(c);
+    return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+  dec: s => { try { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(b, c => c.charCodeAt(0))); } catch { return null; } },
+};
+/* Zugänge dieser App. Weitere Zugänge hier ergänzen – sie bekommen dann automatisch einen eigenen Code und werden beim Start erkannt. */
+const ZUGAENGE = [
+  { k: 'od', name: 'OneDrive-Ordner', store: 'ebs3.shareLink', hint: 'Freigabe-Link zum Ordner mit PDF und ebs-daten.bin.',
+    check: v => /^https:\/\/[^\s<>"']+$/i.test(v) ? v : null },
+];
+/* Online-Abgleich (olsync) gibt es in dieser App nicht: wird erkannt, aus der Adresse gelöscht, aber nicht gespeichert. */
+const ZUG_FREMD = ['olsync'];
+const zugGet = z => { try { return z.check(localStorage.getItem(z.store) || '') || ''; } catch { return ''; } };
+const zugRe = k => new RegExp('(?:^|[#&?])' + k + '=([A-Za-z0-9_-]+)');
+/* Liest alle Zugänge aus einem Text (Adresse oder eingefügter Link). Ergebnis: übernommen / ungültig / nicht unterstützt */
+window.EBS_SETUP = function (t) {
+  const s = String(t || ''), r = { got: [], bad: [], skip: [] };
+  for (const z of ZUGAENGE) { const m = s.match(zugRe(z.k)); if (!m) continue;
+    const v = z.check(B64U.dec(m[1]) || '');
+    if (!v) { r.bad.push(z.name); continue; }
+    try { localStorage.setItem(z.store, v); r.got.push(z.name); } catch { r.bad.push(z.name); } }
+  for (const k of ZUG_FREMD) if (zugRe(k).test(s)) r.skip.push(k === 'olsync' ? 'Online-Abgleich' : k);
+  return r;
+};
+const zugHas = s => [...ZUGAENGE.map(z => z.k), ...ZUG_FREMD].some(k => zugRe(k).test(String(s || '')));
+function zugMsg(r) {
+  const t = [];
+  if (r.got.length) t.push('Übernommen: ' + r.got.join(', ') + ' (nur auf diesem Gerät gespeichert).');
+  if (r.bad.length) t.push('Ungültig, nicht übernommen: ' + r.bad.join(', ') + '.');
+  if (r.skip.length) t.push(r.skip.join(', ') + ' gibt es in dieser App nicht – nicht übernommen.');
+  return t.join(' ') || 'Kein Zugang im Link gefunden.';
+}
+function toast(msg, ms = 6000) {
+  let d = document.getElementById('toast');
+  if (!d) { d = document.createElement('div'); d.id = 'toast'; d.setAttribute('role', 'status'); document.body.append(d); }
+  d.textContent = msg; d.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { d.hidden = true; }, ms);
+}
+(function () { const hs = location.hash; if (!zugHas(hs)) return;
+  const r = window.EBS_SETUP(hs);
+  try { history.replaceState(history.state, '', location.pathname + location.search); } catch {}
+  addEventListener('DOMContentLoaded', () => toast(zugMsg(r)));
+  if (document.readyState !== 'loading') setTimeout(() => toast(zugMsg(r)), 0); })();
+
 // iPhone/iPad: Web-Apps dürfen dort deutlich weniger Arbeitsspeicher nutzen → kleinere Bilder
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const MAX_BG_PX = IOS ? 2e6 : 3e6;    // Pixelbudget Übersichtsbild (ganze Seite)
@@ -1526,9 +1575,75 @@ const LINK_KEY = 'ebs3.shareLink';
 window.EBS_LINK = () => { try { const v = localStorage.getItem(LINK_KEY) || ''; return /^https:\/\//i.test(v) ? v : ''; } catch { return ''; } };
 function showLink() { const v = window.EBS_LINK(), a = $('shareOpen'); a.hidden = !v; if (v) a.href = v; }
 $('shareLink').value = window.EBS_LINK(); showLink();
-$('shareLink').addEventListener('input', e => { const v = e.target.value.trim();
+$('shareLink').addEventListener('input', e => { let v = e.target.value.trim();
+  // ganzer Einrichtungs-Link (…#od=…) geht auch hier: Zugang herauslesen statt den App-Link als Ordner zu speichern
+  if (zugHas(v)) { const r = window.EBS_SETUP(v); toast(zugMsg(r)); v = window.EBS_LINK(); e.target.value = v; }
   try { if (/^https:\/\//i.test(v)) localStorage.setItem(LINK_KEY, v); else if (!v) localStorage.removeItem(LINK_KEY); } catch {}
   showLink(); });
+/* Zugang einfügen: kopierter Link aus Code 2… (iPhone: Kamera → gelben Link lange drücken → „Link kopieren“) */
+$('zugOk').onclick = () => { const v = $('zugIn').value.trim(); if (!v) return;
+  const r = zugHas(v) ? window.EBS_SETUP(v) : { got: [], bad: [], skip: [] };
+  $('zugMsg').textContent = zugMsg(r); if (r.got.length) { $('zugIn').value = ''; $('shareLink').value = window.EBS_LINK(); showLink(); } };
+$('zugIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('zugOk').click(); });
+
+/* Admin: PIN aus mindestens 6 Ziffern, auf dem Gerät steht nur SHA-256(Salz + PIN). Nur der Admin sieht die Codes. */
+const ADM_KEY = 'ebs3.adm';
+const admGet = () => { try { const a = JSON.parse(localStorage.getItem(ADM_KEY) || 'null'); return a?.h && a?.s ? a : null; } catch { return null; } };
+async function pinHash(pin, salt) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ebs3-adm|' + salt + '|' + pin));
+  return Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
+}
+/* PIN-Abfrage im eigenen Fenster; liefert die PIN oder null (Abbrechen). check(pin) → Fehlertext oder '' */
+function askPin(title, text, check) {
+  return new Promise(res => {
+    const w = $('pinWin'); $('pinTitle').textContent = title; $('pinText').textContent = text;
+    $('pinIn').value = ''; $('pinErr').textContent = ''; w.hidden = false; setTimeout(() => $('pinIn').focus(), 50);
+    const done = v => { w.hidden = true; $('pinOk').onclick = $('pinNo').onclick = $('pinIn').onkeydown = null; res(v); };
+    $('pinOk').onclick = async () => { const p = $('pinIn').value.trim();
+      if (!/^\d{6,}$/.test(p)) { $('pinErr').textContent = 'Mindestens 6 Ziffern.'; return; }
+      const err = check ? await check(p) : ''; if (err) { $('pinErr').textContent = err; $('pinIn').value = ''; return; }
+      done(p); };
+    $('pinNo').onclick = () => done(null);
+    $('pinIn').onkeydown = e => { if (e.key === 'Enter') $('pinOk').click(); else if (e.key === 'Escape') done(null); };
+  });
+}
+let pinFails = 0;
+const pinCheck = async p => { const a = admGet(); if (!a) return 'Kein Admin eingerichtet.';
+  if (pinFails >= 5) return 'Zu viele Fehlversuche – App neu starten.';
+  if (await pinHash(p, a.s) === a.h) { pinFails = 0; return ''; } pinFails++; return 'PIN falsch.'; };
+function admShow() { const a = admGet();
+  $('admInfo').textContent = a ? 'Dieses Gerät ist Admin-Gerät. Die Codes für neue Kollegen gibt es nur mit der PIN.'
+    : 'Noch kein Admin auf diesem Gerät. Der Admin zeigt neuen Kollegen die Codes zum Einrichten.';
+  $('admSet').textContent = a ? 'Admin entfernen' : 'Admin einrichten'; $('qrBtn').hidden = !a; }
+$('admSet').onclick = async () => {
+  if (admGet()) { if (await askPin('Admin entfernen', 'PIN eingeben. Danach ist dieses Gerät kein Admin-Gerät mehr.', pinCheck) == null) return;
+    try { localStorage.removeItem(ADM_KEY); } catch {} admShow(); return; }
+  const p1 = await askPin('Admin einrichten', 'Neue PIN aus mindestens 6 Ziffern – gut merken, sie steht nirgends.'); if (p1 == null) return;
+  const p2 = await askPin('Admin einrichten', 'PIN zur Kontrolle noch einmal eingeben.', p => p === p1 ? '' : 'PIN stimmt nicht überein.'); if (p2 == null) return;
+  const s = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+  try { localStorage.setItem(ADM_KEY, JSON.stringify({ s, h: await pinHash(p1, s) })); } catch { return alert('Konnte nicht gespeichert werden.'); }
+  admShow(); toast('Admin eingerichtet.');
+};
+/* Codes für neuen Kollegen: entstehen nur hier auf dem Gerät aus den gespeicherten Zugängen (qr.js, offline) */
+$('qrBtn').onclick = async () => {
+  if (await askPin('Codes für neuen Kollegen', 'Admin-PIN eingeben.', pinCheck) == null) return;
+  const app = location.origin + location.pathname.replace(/index\.html$/, '');
+  const codes = [['1 · App', app, 'Öffnen und zum Home-Bildschirm legen bzw. installieren.'],
+    ...ZUGAENGE.map((z, i) => { const v = zugGet(z); return [(i + 2) + ' · ' + z.name, v ? app + '#' + z.k + '=' + B64U.enc(v) : '', z.hint]; })];
+  const n = codes.length, zn = n === 2 ? 'Code 2 enthält den Zugang' : 'Code 2' + (n > 3 ? '–' : ' und ') + n + ' enthalten die Zugänge';
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  $('qrBody').innerHTML = `<p class="note qrwarn"><b>Nur vor Ort zeigen – nicht fotografieren, nicht verschicken.</b> ${zn}.</p>
+    <div class="qrlist">${codes.map(([t, u, x]) => `<figure class="qrfig"><figcaption>${esc(t)}</figcaption>${u ? window.EBS_QR.svg(u, 240)
+      : '<p class="qrnone">Auf diesem Gerät nicht eingerichtet</p>'}<p class="muted small">${esc(x)}</p></figure>`).join('')}</div>
+    <div class="qrhow"><p><b>iPhone:</b> Code 1 scannen → Teilen → „Zum Home-Bildschirm“. Bei ${n === 2 ? 'Code 2' : 'Code 2–' + n} in der Kamera auf den gelben Link
+      lange drücken → „Link kopieren“ → in der App vom Home-Bildschirm: Daten → „Zugang einfügen“ → Übernehmen.</p>
+    <p><b>Android/PC:</b> scannen bzw. Link öffnen, die App übernimmt es selbst (Android: Menü ⋮ → „App installieren“).</p></div>`;
+  $('qrWin').hidden = false;
+};
+$('qrClose').onclick = () => { $('qrWin').hidden = true; $('qrBody').innerHTML = ''; };
+$('qrWin').addEventListener('click', e => { if (e.target === $('qrWin')) $('qrClose').click(); });
+admShow();
+
 $('setupClose').onclick = () => { $('setup').hidden = true; };
 $('setupBack').onclick = () => $('setupClose').click();
 /* Knopfreihe im Kopf: Filter als eigene Seite mit ← oben, Sortierung und Unscharf als Umschalter */
