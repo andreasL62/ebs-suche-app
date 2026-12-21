@@ -1,16 +1,21 @@
 :root {
-  --bg: #f3f5f8; --panel: #ffffff; --text: #1b2430; --muted: #5d6b7c; --line: #dde3ea;
-  --accent: #1f7a4a; --accent-ink: #ffffff; --mark: #ffe066; --mark-ink: #1b2430; --stage: #c9d0d8;
+  /* Optik Tag/Nacht wie in der App 2026-10: Tag = hell, Signalblau; Nacht = dunkel, Petrol.
+     Umschaltung automatisch nach Sonnenauf-/untergang (index.html), ☀/☾ hält fest. */
+  --bg: #eef3f8; --panel: #ffffff; --text: #0f1b2b; --muted: #52627a; --line: #cdd8e5;
+  --accent: #0b5ed7; --accent-ink: #ffffff; --mark: #ffd84d; --mark-ink: #1b1b1b; --stage: #d5dfeb;
+  --rand: 1px solid #b9c8da;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #12161c; --panel: #1b2129; --text: #e6ebf1; --muted: #9aa7b6; --line: #2b333d;
-    --accent: #6aa5ec; --accent-ink: #0d1420; --mark: #f2c94c; --mark-ink: #111111; --stage: #0b0e12;
+    --bg: #0c1517; --panel: #122125; --text: #e1f1ef; --muted: #86a3a0; --line: #1f3337;
+    --accent: #2dd4bf; --accent-ink: #04201c; --mark: #2dd4bf; --mark-ink: #04201c; --stage: #071012;
+    --rand: 1px solid #22393d;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #12161c; --panel: #1b2129; --text: #e6ebf1; --muted: #9aa7b6; --line: #2b333d;
-  --accent: #6aa5ec; --accent-ink: #0d1420; --mark: #f2c94c; --mark-ink: #111111; --stage: #0b0e12;
+  --bg: #0c1517; --panel: #122125; --text: #e1f1ef; --muted: #86a3a0; --line: #1f3337;
+  --accent: #2dd4bf; --accent-ink: #04201c; --mark: #2dd4bf; --mark-ink: #04201c; --stage: #071012;
+  --rand: 1px solid #22393d;
 }
 
 * { box-sizing: border-box; }
@@ -41,7 +46,8 @@ a { color: var(--accent); }
 .badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .badge { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .badge.warnb { border-color: #d9534f; color: #c0392b; font-weight: 600; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .badge.warnb { color: #ff8a80; border-color: #ff8a80; } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .badge.warnb { color: #fca5a5; border-color: #fca5a5; } }
+:root[data-theme="dark"] .badge.warnb { color: #fca5a5; border-color: #fca5a5; }
 
 /* Filter */
 #filters { max-width: 980px; margin: 6px auto 0; font-size: 14px; }
@@ -296,6 +302,16 @@ mark { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padd
 .etabs { flex-wrap: nowrap; }
 .etabs button { flex: 1 1 auto; padding: 6px 10px; }
 @media (max-width: 520px) { .etabs { gap: 3px; } .etabs button { padding: 6px 5px; font-size: 13px; border-radius: 14px; } }
+/* Tag/Nacht-Knopf vorn in der Knopfreihe */
+.etabs button.tnbtn { flex: 0 0 44px; font-size: 16px; padding: 3px 2px; line-height: 1; }
+.etabs button.tnbtn small { display: block; font-size: 9px; font-weight: 700; letter-spacing: .5px; color: var(--muted); margin-top: 1px; }
+@media (max-width: 520px) { .etabs button.tnbtn { flex-basis: 34px; } }
+@media (max-width: 400px) { .etabs { gap: 2px; } .etabs button { padding: 7px 3px; font-size: 12px; } }   /* sieben Knöpfe ohne Wischen */
+/* Tag: kräftigere Ränder, gut lesbar in der Sonne (Auswahl, Zeiger und Tastaturfokus behalten ihre Akzentfarbe) */
+:root[data-theme="light"] #q, :root[data-theme="light"] #nq,
+:root[data-theme="light"] .tocrow:not(:hover, :focus-visible), :root[data-theme="light"] .etabs button:not(.sel) { border: var(--rand); }
+:root[data-theme="light"] .etabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+:root[data-theme="light"] .ptitle .nr { background: var(--mark); color: var(--mark-ink); padding: 0 6px; border-radius: 5px; }
 #filters summary { display: none; }
 #filters > .tocbar { display: none; }
 #filters[open] { position: fixed; inset: 0; z-index: 20; max-width: none; margin: 0; background: var(--bg); overflow: auto; font-size: 15px; }
